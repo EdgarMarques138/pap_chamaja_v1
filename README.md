@@ -22,7 +22,8 @@ Abre `admin.html` e entra com um perfil ativo de administrador. A página permit
 
 1. Cria um projeto no Supabase, sem instalar software no computador.
 2. No **SQL Editor**, executa todo o conteúdo atualizado de `supabase/schema.sql`. Isto cria a relação entre balcões e áreas e atualiza o cache do schema da API.
-3. Em **Project Settings → API**, copia o Project URL e a chave `anon`/publishable para `assets/js/backend-config.js`:
+3. Executa também `supabase/enable_ticket_realtime.sql` no **SQL Editor** para ativar as notificações instantâneas de senhas. Em projetos já configurados, basta executar este script.
+4. Em **Project Settings → API**, copia o Project URL e a chave `anon`/publishable para `assets/js/backend-config.js`:
 
     ```js
     window.CHAMAJA_BACKEND = {
@@ -31,10 +32,10 @@ Abre `admin.html` e entra com um perfil ativo de administrador. A página permit
     };
     ```
 
-4. Para promover o único perfil de funcionário existente a administrador, executa `supabase/make_single_user_admin.sql` no **SQL Editor**. O script aborta sem alterações se não existir exatamente um perfil `attendant`.
+5. Para promover o único perfil de funcionário existente a administrador, executa `supabase/make_single_user_admin.sql` no **SQL Editor**. O script aborta sem alterações se não existir exatamente um perfil `attendant`.
 
    Entra em `admin.html` com essa conta para criar e gerir balcões e funcionários. Os quatro balcões iniciais são associados às quatro áreas existentes pelo schema; podes adicionar mais balcões na administração. Perfis de funcionários ativos precisam de um balcão ativo.
-5. Publica as alterações no GitHub Pages. A emissão pública e o painel usam o backend; atendimento e administração exigem sessão.
+6. Publica as alterações no GitHub Pages. A emissão pública e o painel usam o backend; atendimento e administração exigem sessão.
 
 No frontend usa-se apenas a chave pública `anon`/publishable. **Nunca coloques a chave `service_role` no site.** Os dados locais existentes não são migrados automaticamente para o Supabase.
 

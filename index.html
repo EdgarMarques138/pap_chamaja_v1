@@ -108,6 +108,9 @@
     let accessToken = '';
     let remoteRefreshPromise = null;
     let lastServicesRefresh = 0;
+    let remotePollingTimer = null;
+    let realtimeRefreshTimer = null;
+    let realtimeConnected = false;
 
     function apiHeaders(token = accessToken) {
       return {
@@ -195,11 +198,45 @@
         render();
         setText('connection-status', 'Fila online: dados partilhados entre dispositivos.');
         setText('footer-mode', 'backend online');
-        setText('panel-status', 'Atualizado automaticamente');
+        setText('panel-status', realtimeConnected ? 'Atualizado em tempo real' : 'Atualizado automaticamente');
       })().finally(() => {
         remoteRefreshPromise = null;
       });
       return remoteRefreshPromise;
+    }
+
+    function refreshRemoteDataSafely() {
+      refreshRemoteData().catch(error => {
+        setText('panel-status', 'Ligação interrompida');
+        setText('connection-status', `Backend indisponível: ${error.message}`);
+      });
+    }
+
+    function scheduleRemotePolling(interval) {
+      if (remotePollingTimer) window.clearInterval(remotePollingTimer);
+      remotePollingTimer = window.setInterval(refreshRemoteDataSafely, interval);
+    }
+
+    function subscribeToTicketChanges() {
+      const realtimeClient = window.supabase?.createClient?.(backendUrl, backendKey);
+      if (!realtimeClient) return;
+
+      realtimeClient
+        .channel('public-ticket-panel')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'tickets' }, () => {
+          window.clearTimeout(realtimeRefreshTimer);
+          realtimeRefreshTimer = window.setTimeout(refreshRemoteDataSafely, 100);
+        })
+        .subscribe(status => {
+          const connected = status === 'SUBSCRIBED';
+          if (connected !== realtimeConnected) {
+            realtimeConnected = connected;
+            scheduleRemotePolling(connected ? 15000 : 3000);
+          }
+          if (connected) {
+            refreshRemoteDataSafely();
+          }
+        });
     }
 
     function loadData() {
@@ -439,17 +476,12 @@
     if (backendEnabled) {
       setText('connection-status', 'A ligar à fila partilhada…');
       setText('footer-mode', 'a ligar ao backend');
-      refreshRemoteData().catch(error => {
-        setText('connection-status', `Backend indisponível: ${error.message}`);
-        setText('footer-mode', 'backend indisponível');
-        setText('panel-status', 'Sem ligação ao backend');
-      });
-      window.setInterval(() => {
-        refreshRemoteData().catch(error => {
-          setText('panel-status', 'Ligação interrompida');
-          setText('connection-status', `Backend indisponível: ${error.message}`);
-        });
-      }, 3000);
+      refreshRemoteDataSafely();
+      scheduleRemotePolling(3000);
+      const realtimeScript = document.createElement('script');
+      realtimeScript.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
+      realtimeScript.onload = subscribeToTicketChanges;
+      document.head.append(realtimeScript);
     }
 
     window.addEventListener('resize', () => {
