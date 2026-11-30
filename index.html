@@ -111,6 +111,8 @@
     let remotePollingTimer = null;
     let realtimeRefreshTimer = null;
     let realtimeConnected = false;
+    let pendingRealtimeTicketChanges = new Map();
+    let pendingRealtimeFullRefresh = false;
 
     function apiHeaders(token = accessToken) {
       return {
@@ -217,16 +219,61 @@
       remotePollingTimer = window.setInterval(refreshRemoteDataSafely, interval);
     }
 
+    async function applyRealtimeTicketChanges() {
+      const changes = [...pendingRealtimeTicketChanges.entries()];
+      const fullRefreshRequired = pendingRealtimeFullRefresh;
+      pendingRealtimeTicketChanges = new Map();
+      pendingRealtimeFullRefresh = false;
+
+      if (remoteRefreshPromise) await remoteRefreshPromise.catch(() => {});
+      if (fullRefreshRequired) {
+        refreshRemoteDataSafely();
+        return;
+      }
+      if (!changes.length) return;
+
+      try {
+        const ticketDay = new Date().toISOString().slice(0, 10);
+        const updates = await Promise.all(changes.map(async ([ticketId, eventType]) => {
+          if (eventType === 'DELETE') return { ticketId, ticket: null };
+          const tickets = await backendRequest(`/rest/v1/tickets?select=id,number,caller_name,service_id,counter_id,attendant_id,state,priority,created_at,updated_at,called_at,services(name),counters(name)&id=eq.${encodeURIComponent(ticketId)}&ticket_day=eq.${ticketDay}&limit=1`);
+          return { ticketId, ticket: tickets[0] || null };
+        }));
+        const ticketsById = new Map(data.tickets.map(ticket => [ticket.id, ticket]));
+        for (const { ticketId, ticket } of updates) {
+          if (ticket) ticketsById.set(ticketId, mapRemoteTicket(ticket));
+          else ticketsById.delete(ticketId);
+        }
+        data.tickets = [...ticketsById.values()]
+          .sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id))
+          .slice(0, 250);
+        render();
+        setText('connection-status', 'Fila online: dados partilhados entre dispositivos.');
+        setText('footer-mode', 'backend online');
+        setText('panel-status', 'Atualizado em tempo real');
+      } catch {
+        refreshRemoteDataSafely();
+      }
+    }
+
+    function queueRealtimeTicketChange(payload) {
+      const ticketId = payload.new?.id || payload.old?.id;
+      if (!ticketId) {
+        pendingRealtimeFullRefresh = true;
+      } else {
+        pendingRealtimeTicketChanges.set(ticketId, payload.eventType);
+      }
+      window.clearTimeout(realtimeRefreshTimer);
+      realtimeRefreshTimer = window.setTimeout(applyRealtimeTicketChanges, 100);
+    }
+
     function subscribeToTicketChanges() {
       const realtimeClient = window.supabase?.createClient?.(backendUrl, backendKey);
       if (!realtimeClient) return;
 
       realtimeClient
         .channel('public-ticket-panel')
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'tickets' }, () => {
-          window.clearTimeout(realtimeRefreshTimer);
-          realtimeRefreshTimer = window.setTimeout(refreshRemoteDataSafely, 100);
-        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'tickets' }, queueRealtimeTicketChange)
         .subscribe(status => {
           const connected = status === 'SUBSCRIBED';
           if (connected !== realtimeConnected) {
