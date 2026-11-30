@@ -107,6 +107,7 @@
     let lastIssued = null;
     let accessToken = '';
     let remoteRefreshPromise = null;
+    let lastServicesRefresh = 0;
 
     function apiHeaders(token = accessToken) {
       return {
@@ -170,7 +171,10 @@
     function refreshRemoteData() {
       if (remoteRefreshPromise) return remoteRefreshPromise;
       remoteRefreshPromise = (async () => {
-        const servicesRequest = backendRequest('/rest/v1/services?select=id,name,prefix,description,active&active=eq.true&order=position.asc');
+        const shouldRefreshServices = Date.now() - lastServicesRefresh >= 15000;
+        const servicesRequest = shouldRefreshServices
+          ? backendRequest('/rest/v1/services?select=id,name,prefix,description,active&active=eq.true&order=position.asc')
+          : Promise.resolve(services);
         const ticketDay = new Date().toISOString().slice(0, 10);
         const ticketsRequest = (async () => {
           try {
@@ -183,7 +187,10 @@
           }
         })();
         const [remoteServices, remoteTickets] = await Promise.all([servicesRequest, ticketsRequest]);
-        services = remoteServices;
+        if (shouldRefreshServices) {
+          services = remoteServices;
+          lastServicesRefresh = Date.now();
+        }
         data = { tickets: remoteTickets.map(mapRemoteTicket) };
         render();
         setText('connection-status', 'Fila online: dados partilhados entre dispositivos.');
@@ -442,7 +449,7 @@
           setText('panel-status', 'Ligação interrompida');
           setText('connection-status', `Backend indisponível: ${error.message}`);
         });
-      }, 5000);
+      }, 3000);
     }
 
     window.addEventListener('resize', () => {
