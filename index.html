@@ -106,6 +106,7 @@
     let memoryData = { tickets: [] };
     let lastIssued = null;
     let accessToken = '';
+    let remoteRefreshPromise = null;
 
     function apiHeaders(token = accessToken) {
       return {
@@ -166,24 +167,32 @@
       };
     }
 
-    async function refreshRemoteData() {
-      const remoteServices = await backendRequest('/rest/v1/services?select=id,name,prefix,description,active&active=eq.true&order=position.asc');
-      services = remoteServices;
-      const ticketDay = new Date().toISOString().slice(0, 10);
-      let remoteTickets;
-      try {
-        remoteTickets = await backendRequest(`/rest/v1/tickets?select=id,number,caller_name,service_id,counter_id,attendant_id,state,priority,created_at,updated_at,called_at,services(name),counters(name)&ticket_day=eq.${ticketDay}&order=created_at.desc&limit=250`);
-      } catch (error) {
-        if (!/priority|caller_name|column.*does not exist|does not exist/i.test(error.message || '')) {
-          throw error;
-        }
-        remoteTickets = await backendRequest(`/rest/v1/tickets?select=id,number,service_id,counter_id,attendant_id,state,created_at,updated_at,called_at,services(name),counters(name)&ticket_day=eq.${ticketDay}&order=created_at.desc&limit=250`);
-      }
-      data = { tickets: remoteTickets.map(mapRemoteTicket) };
-      render();
-      setText('connection-status', 'Fila online: dados partilhados entre dispositivos.');
-      setText('footer-mode', 'backend online');
-      setText('panel-status', 'Atualizado automaticamente');
+    function refreshRemoteData() {
+      if (remoteRefreshPromise) return remoteRefreshPromise;
+      remoteRefreshPromise = (async () => {
+        const servicesRequest = backendRequest('/rest/v1/services?select=id,name,prefix,description,active&active=eq.true&order=position.asc');
+        const ticketDay = new Date().toISOString().slice(0, 10);
+        const ticketsRequest = (async () => {
+          try {
+            return await backendRequest(`/rest/v1/tickets?select=id,number,caller_name,service_id,counter_id,attendant_id,state,priority,created_at,updated_at,called_at,services(name),counters(name)&ticket_day=eq.${ticketDay}&order=created_at.desc&limit=250`);
+          } catch (error) {
+            if (!/priority|caller_name|column.*does not exist|does not exist/i.test(error.message || '')) {
+              throw error;
+            }
+            return backendRequest(`/rest/v1/tickets?select=id,number,service_id,counter_id,attendant_id,state,created_at,updated_at,called_at,services(name),counters(name)&ticket_day=eq.${ticketDay}&order=created_at.desc&limit=250`);
+          }
+        })();
+        const [remoteServices, remoteTickets] = await Promise.all([servicesRequest, ticketsRequest]);
+        services = remoteServices;
+        data = { tickets: remoteTickets.map(mapRemoteTicket) };
+        render();
+        setText('connection-status', 'Fila online: dados partilhados entre dispositivos.');
+        setText('footer-mode', 'backend online');
+        setText('panel-status', 'Atualizado automaticamente');
+      })().finally(() => {
+        remoteRefreshPromise = null;
+      });
+      return remoteRefreshPromise;
     }
 
     function loadData() {
