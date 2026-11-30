@@ -85,6 +85,25 @@
     return tickets.find(ticket => ticket.counter_id === profile.counter_id && allowed.has(ticket.service_id) && ['called', 'serving'].includes(ticket.state)) || null;
   }
 
+  function applyTicketUpdate(result) {
+    const updated = Array.isArray(result) ? result[0] : result;
+    if (!updated?.id) return;
+    const existing = tickets.find(ticket => ticket.id === updated.id);
+    const counter = counters.find(item => item.id === updated.counter_id);
+    const ticket = {
+      ...existing,
+      ...updated,
+      services: existing?.services,
+      counters: existing?.counters,
+      service_name: existing?.service_name || profile.service_name,
+      counter_name: counter?.name || (updated.counter_id === profile.counter_id ? profile.counter_name : existing?.counter_name || '—')
+    };
+    const index = tickets.findIndex(item => item.id === updated.id);
+    if (index === -1) tickets.unshift(ticket);
+    else tickets[index] = ticket;
+    render();
+  }
+
   function render() {
     if (!profile) return;
     const active = currentTicket();
@@ -255,31 +274,34 @@
       ? `A chamar ${selectedTicket.caller_name || `senha ${selectedTicket.number}`}…`
       : 'A atualizar atendimento…');
     try {
+      let updatedTicket = null;
       if (action === 'call') {
         const result = await rpc('call_next_ticket');
-        const ticket = Array.isArray(result) ? result[0] : result;
+        updatedTicket = Array.isArray(result) ? result[0] : result;
+        const ticket = updatedTicket;
         setText('action-message', ticket ? `${ticket.caller_name || `Senha ${ticket.number}`} chamada.` : 'Não há senhas em espera neste serviço.');
       } else if (action === 'call-ticket') {
         if (!selectedTicket) return;
-        await rpc('call_ticket', { p_ticket_id: selectedTicket.id });
+        updatedTicket = await rpc('call_ticket', { p_ticket_id: selectedTicket.id });
         setText('action-message', `${selectedTicket.caller_name || `Senha ${selectedTicket.number}`} chamada.`);
       } else if (action === 'transfer') {
         if (!active) return;
         const targetCounterId = element('transfer-counter').value;
         if (!targetCounterId) throw new Error('Seleciona o balcão de destino.');
-        const result = await rpc('transfer_ticket', {
+        updatedTicket = await rpc('transfer_ticket', {
           p_ticket_id: active.id,
           p_target_counter_id: targetCounterId
         });
-        const ticket = Array.isArray(result) ? result[0] : result;
+        const ticket = Array.isArray(updatedTicket) ? updatedTicket[0] : updatedTicket;
+        updatedTicket = ticket;
         setText('action-message', `Senha ${ticket?.number || active.number} reencaminhada para a próxima chamada no balcão selecionado.`);
       } else {
         if (!active) return;
         const actionName = action === 'start' ? 'start' : action === 'finish' ? 'done' : 'absent';
-        await rpc('advance_ticket', { p_ticket_id: active.id, p_action: actionName });
+        updatedTicket = await rpc('advance_ticket', { p_ticket_id: active.id, p_action: actionName });
         setText('action-message', action === 'absent' ? `Senha ${active.number} marcada como ausência.` : action === 'finish' ? `Senha ${active.number} concluída.` : `Atendimento da senha ${active.number} iniciado.`);
       }
-      await refreshQueue();
+      applyTicketUpdate(updatedTicket);
     } catch (error) {
       setText('action-message', error.message);
     }
