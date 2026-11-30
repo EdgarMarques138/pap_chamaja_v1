@@ -115,10 +115,15 @@
     setText('current-ticket', active?.caller_name || active?.number || '---');
     element('current-ticket').classList.toggle('caller-name-display', Boolean(active?.caller_name));
     setText('current-service', active?.service_name || 'Não há atendimento em curso.');
-    setText('current-status', active ? (active.state === 'serving' ? 'Atendimento em curso.' : 'Aguarda início do atendimento.') : '');
+    setText('current-status', active
+      ? (active.state === 'serving' ? 'Atendimento em curso.' : 'Aguarda início do atendimento.')
+      : (profile.counter_paused ? 'Balcão pausado. Retoma para chamar senhas.' : ''));
     setText('queue-count', `${waiting} ${waiting === 1 ? 'senha em espera' : 'senhas em espera'} em ${serviceNames}`);
 
-    element('call-next').disabled = Boolean(active) || waiting === 0;
+    element('call-next').disabled = Boolean(active) || waiting === 0 || profile.counter_paused;
+    const pauseButton = element('toggle-counter-pause');
+    pauseButton.textContent = profile.counter_paused ? 'Retomar balcão' : 'Pausar balcão';
+    pauseButton.setAttribute('aria-pressed', String(Boolean(profile.counter_paused)));
     element('start-service').disabled = !active || active.state !== 'called';
     element('finish-service').disabled = !active || active.state !== 'serving';
     element('mark-absent').disabled = !active;
@@ -186,7 +191,7 @@
         callButton.className = 'button button-outline';
         callButton.type = 'button';
         callButton.textContent = ticket.state === 'absent' ? 'Chamar novamente' : 'Chamar';
-        callButton.disabled = Boolean(active);
+        callButton.disabled = Boolean(active) || profile.counter_paused;
         callButton.addEventListener('click', () => performAction('call-ticket', ticket));
         actionCell.append(callButton);
       }
@@ -207,11 +212,13 @@
   async function refreshQueue() {
     if (!profile) return;
     try {
-      counters = await request('/rest/v1/counters?select=id,name,active&active=eq.true&order=name.asc');
+      counters = await request('/rest/v1/counters?select=id,name,active,paused&active=eq.true&order=name.asc');
     } catch (error) {
       counters = [];
       if (!/counters|does not exist|not found/i.test(error.message || '')) throw error;
     }
+    const assignedCounter = counters.find(counter => counter.id === profile.counter_id);
+    if (assignedCounter) profile.counter_paused = Boolean(assignedCounter.paused);
     try {
       const links = await request(`/rest/v1/counter_services?select=service_id,services(name)&counter_id=eq.${encodeURIComponent(profile.counter_id)}`);
       profile.service_ids = [...new Set([profile.service_id, ...links.map(link => link.service_id)].filter(Boolean))];
@@ -304,6 +311,27 @@
       applyTicketUpdate(updatedTicket);
     } catch (error) {
       setText('action-message', error.message);
+    }
+  }
+
+  async function toggleCounterPause() {
+    const button = element('toggle-counter-pause');
+    button.disabled = true;
+    try {
+      const result = await rpc('set_counter_paused', { p_paused: !profile.counter_paused });
+      const counter = Array.isArray(result) ? result[0] : result;
+      profile.counter_paused = Boolean(counter?.paused);
+      counters = counters.map(item => item.id === profile.counter_id
+        ? { ...item, paused: profile.counter_paused }
+        : item);
+      render();
+      setText('action-message', profile.counter_paused
+        ? 'Balcão pausado. O atendimento atual pode ser concluído.'
+        : 'Balcão retomado. Já pode chamar senhas.');
+    } catch (error) {
+      setText('action-message', error.message);
+    } finally {
+      button.disabled = false;
     }
   }
 
@@ -404,6 +432,7 @@
   });
 
   element('call-next').addEventListener('click', () => performAction('call'));
+  element('toggle-counter-pause').addEventListener('click', toggleCounterPause);
   element('start-service').addEventListener('click', () => performAction('start'));
   element('finish-service').addEventListener('click', () => performAction('finish'));
   element('mark-absent').addEventListener('click', () => performAction('absent'));
